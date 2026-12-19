@@ -1,23 +1,16 @@
 package com.whyscroll.app
 
-import android.Manifest
 import android.accessibilityservice.AccessibilityService
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.app.NotificationCompat
 
 class ScrollAccessibilityService : AccessibilityService() {
 
@@ -28,10 +21,7 @@ class ScrollAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val channel = NotificationChannel(
-            CHANNEL_ID, "Scroll limit alerts", NotificationManager.IMPORTANCE_HIGH
-        )
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        Alerts.ensureChannel(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -62,7 +52,7 @@ class ScrollAccessibilityService : AccessibilityService() {
 
                 val hitLimit = total == limit || (total > limit && (total - limit) % 10 == 0)
                 if (hitLimit && Prefs.getNotify(this)) {
-                    sendLimitNotification(total, limit)
+                    Alerts.sendLimit(this, total, limit)
                     Toast.makeText(
                         applicationContext, "$total swipes today. Time to study? 📚",
                         Toast.LENGTH_LONG
@@ -73,6 +63,22 @@ class ScrollAccessibilityService : AccessibilityService() {
     }
 
     // ---------- Floating counter ----------
+
+    private fun overlayParams(type: Int): WindowManager.LayoutParams {
+        val density = resources.displayMetrics.density
+        return WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = (16 * density).toInt()
+            y = (96 * density).toInt()
+        }
+    }
 
     private fun showOverlay() {
         if (!Prefs.getOverlay(this)) {
@@ -89,24 +95,26 @@ class ScrollAccessibilityService : AccessibilityService() {
                 val v = (8 * density).toInt()
                 setPadding(h, v, h, v)
             }
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                x = (16 * density).toInt()
-                y = (96 * density).toInt()
+            // Prefer the "display over other apps" permission if granted,
+            // otherwise use the accessibility overlay window.
+            val types = if (Settings.canDrawOverlays(this)) {
+                listOf(
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                )
+            } else {
+                listOf(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
             }
-            try {
-                wm.addView(tv, params)
-                overlayView = tv
-            } catch (e: Exception) {
-                return
+            for (type in types) {
+                try {
+                    wm.addView(tv, overlayParams(type))
+                    overlayView = tv
+                    break
+                } catch (e: Exception) {
+                    // try the next window type
+                }
             }
+            if (overlayView == null) return
         }
         updateOverlay()
     }
@@ -133,37 +141,6 @@ class ScrollAccessibilityService : AccessibilityService() {
         overlayView = null
     }
 
-    // ---------- Notification ----------
-
-    private fun sendLimitNotification(total: Int, limit: Int) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val text = if (total == limit) {
-            "You've hit your limit of $limit swipes. Why not study now? 📚"
-        } else {
-            "$total swipes today (limit $limit). Time to put the phone down?"
-        }
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setColor(Schemes.current(this).accent)
-            .setContentTitle("WhyScroll")
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pending)
-            .build()
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
-    }
-
     override fun onInterrupt() {}
 
     override fun onDestroy() {
@@ -173,8 +150,6 @@ class ScrollAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val SWIPE_GAP_MS = 700L
-        private const val CHANNEL_ID = "limit_alerts"
-        private const val NOTIFICATION_ID = 1
         private val SUPPORTED_APPS = setOf(
             "com.instagram.android",
             "com.google.android.youtube",
