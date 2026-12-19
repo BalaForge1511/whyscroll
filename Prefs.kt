@@ -3,104 +3,117 @@ package com.whyscroll.app
 import android.content.Context
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
+import java.util.concurrent.TimeUnit
 
-/** All data is stored locally on the phone. Nothing is ever uploaded. */
 object Prefs {
-    private const val FILE = "whyscroll"
-    private const val KEY_LIMIT = "limit"
-    private const val KEY_FIRST_DAY = "first_day"
-    private const val KEY_SCHEME = "scheme"
-    private const val KEY_DARK = "dark_mode"
-    private const val KEY_OVERLAY = "overlay_on"
-    private const val KEY_NOTIFY = "notify_on"
+    private const val FILE_NAME = "whyscroll_prefs"
+    private const val KEY_START_DAY = "start_day_epoch"
+    private const val KEY_LIMIT = "daily_limit"
+    private const val KEY_SCHEME = "scheme_index"
+    private const val KEY_OVERLAY = "overlay_enabled"
+    private const val KEY_NOTIFY = "notify_enabled"
+    private const val KEY_DARK_MODE = "dark_mode"
+    private const val KEY_COUNT_PREFIX = "count_"
 
-    private fun sp(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private const val DEFAULT_LIMIT = 100
 
-    private fun fmt() = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
-    private fun dayKey(offset: Int = 0): String {
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_YEAR, -offset)
-        return fmt().format(cal.time)
+    private fun dayIndex(daysAgo: Int = 0): Long {
+        val cal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, -daysAgo)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return TimeUnit.MILLISECONDS.toDays(cal.timeInMillis)
     }
 
-    /** Short day name such as Mon, for [offset] days ago. */
-    fun dayLabel(offset: Int): String {
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_YEAR, -offset)
+    fun ensureStartDay(context: Context) {
+        val p = prefs(context)
+        if (!p.contains(KEY_START_DAY)) {
+            p.edit().putLong(KEY_START_DAY, dayIndex(0)).apply()
+        }
+    }
+
+    fun daysSinceStart(context: Context): Int {
+        ensureStartDay(context)
+        val start = prefs(context).getLong(KEY_START_DAY, dayIndex(0))
+        val diff = dayIndex(0) - start
+        return diff.coerceAtLeast(0L).toInt()
+    }
+
+    fun daysTracked(context: Context): Int =
+        (daysSinceStart(context) + 1).coerceIn(1, 7)
+
+    fun count(context: Context, daysAgo: Int = 0): Int {
+        val key = "$KEY_COUNT_PREFIX${dayIndex(daysAgo)}"
+        return prefs(context).getInt(key, 0)
+    }
+
+    fun incrementCount(context: Context, daysAgo: Int = 0): Int {
+        ensureStartDay(context)
+        val key = "$KEY_COUNT_PREFIX${dayIndex(daysAgo)}"
+        val next = prefs(context).getInt(key, 0) + 1
+        prefs(context).edit().putInt(key, next).apply()
+        return next
+    }
+
+    fun weekTotal(context: Context): Int =
+        (0..6).sumOf { count(context, it) }
+
+    fun streak(context: Context): Int {
+        val limit = getLimit(context)
+        val tracked = daysTracked(context)
+        var s = 0
+        for (offset in 0 until tracked) {
+            if (count(context, offset) <= limit) s++ else break
+        }
+        return s
+    }
+
+    fun dayLabel(daysAgo: Int): String {
+        if (daysAgo == 0) return "Today"
+        if (daysAgo == 1) return "Yday"
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -daysAgo) }
         return SimpleDateFormat("EEE", Locale.getDefault()).format(cal.time)
     }
 
-    fun ensureStartDay(c: Context) {
-        if (!sp(c).contains(KEY_FIRST_DAY)) {
-            sp(c).edit().putString(KEY_FIRST_DAY, dayKey()).apply()
-        }
+    fun getLimit(context: Context): Int =
+        prefs(context).getInt(KEY_LIMIT, DEFAULT_LIMIT).coerceAtLeast(1)
+
+    fun setLimit(context: Context, limit: Int) {
+        prefs(context).edit().putInt(KEY_LIMIT, limit.coerceAtLeast(1)).apply()
     }
 
-    fun daysSinceStart(c: Context): Int {
-        val key = sp(c).getString(KEY_FIRST_DAY, null) ?: return 0
-        val f = fmt()
-        val first = f.parse(key) ?: return 0
-        val today = f.parse(f.format(Date())) ?: return 0
-        return ((today.time - first.time) / 86_400_000.0).roundToInt().coerceAtLeast(0)
+    fun getScheme(context: Context): Int =
+        prefs(context).getInt(KEY_SCHEME, 0)
+
+    fun setScheme(context: Context, index: Int) {
+        prefs(context).edit().putInt(KEY_SCHEME, index).apply()
     }
 
-    /** How many of the last 7 days the app has existed (1 to 7). */
-    fun daysTracked(c: Context): Int = minOf(7, daysSinceStart(c) + 1)
+    fun getOverlay(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_OVERLAY, false)
 
-    fun count(c: Context, offset: Int = 0): Int = sp(c).getInt("count_" + dayKey(offset), 0)
-
-    fun increment(c: Context): Int {
-        ensureStartDay(c)
-        val key = "count_" + dayKey()
-        val n = sp(c).getInt(key, 0) + 1
-        sp(c).edit().putInt(key, n).apply()
-        return n
+    fun setOverlay(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OVERLAY, enabled).apply()
     }
 
-    fun getLimit(c: Context): Int = sp(c).getInt(KEY_LIMIT, 100)
+    fun getNotify(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOTIFY, true)
 
-    fun setLimit(c: Context, value: Int) {
-        sp(c).edit().putInt(KEY_LIMIT, value).apply()
+    fun setNotify(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NOTIFY, enabled).apply()
     }
 
-    fun getScheme(c: Context): Int = sp(c).getInt(KEY_SCHEME, 0)
+    fun getDarkMode(context: Context): Int =
+        prefs(context).getInt(KEY_DARK_MODE, 0)
 
-    fun setScheme(c: Context, index: Int) {
-        sp(c).edit().putInt(KEY_SCHEME, index).apply()
-    }
-
-    /** 0 = follow phone, 1 = light, 2 = dark */
-    fun getDarkMode(c: Context): Int = sp(c).getInt(KEY_DARK, 0)
-
-    fun setDarkMode(c: Context, mode: Int) {
-        sp(c).edit().putInt(KEY_DARK, mode).apply()
-    }
-
-    fun getOverlay(c: Context): Boolean = sp(c).getBoolean(KEY_OVERLAY, true)
-
-    fun setOverlay(c: Context, on: Boolean) {
-        sp(c).edit().putBoolean(KEY_OVERLAY, on).apply()
-    }
-
-    fun getNotify(c: Context): Boolean = sp(c).getBoolean(KEY_NOTIFY, true)
-
-    fun setNotify(c: Context, on: Boolean) {
-        sp(c).edit().putBoolean(KEY_NOTIFY, on).apply()
-    }
-
-    fun weekTotal(c: Context): Int = (0..6).sumOf { count(c, it) }
-
-    /** Number of days in a row (up to today) with swipes at or under the limit. */
-    fun streak(c: Context): Int {
-        val limit = getLimit(c)
-        var streak = 0
-        for (offset in 0..daysSinceStart(c)) {
-            if (count(c, offset) <= limit) streak++ else break
-        }
-        return streak
+    fun setDarkMode(context: Context, mode: Int) {
+        prefs(context).edit().putInt(KEY_DARK_MODE, mode).apply()
     }
 }
