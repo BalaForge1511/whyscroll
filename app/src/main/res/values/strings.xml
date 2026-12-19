@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">WhyScroll</string>
-    <string name="service_description">WhyScroll only counts how many times you swipe in Instagram, YouTube, Facebook and Snapchat. It never reads your messages, passwords or content. Everything stays on your phone.</string>
+    <string name="service_description">WhyScroll counts how many times you swipe in Instagram, YouTube, Facebook and Snapchat, and notices which app is open so it can show a small counter. It never reads your messages, passwords or content. Everything stays on your phone.</string>
 </resources>
