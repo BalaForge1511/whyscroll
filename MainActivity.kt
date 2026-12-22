@@ -8,6 +8,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -301,6 +302,9 @@ class MainActivity : AppCompatActivity() {
         val limit = Prefs.getLimit(ctx)
         val selectedScheme = Prefs.getScheme(ctx).coerceIn(0, Schemes.all.size - 1)
         val enabled = isServiceEnabled()
+        val canNotify = Alerts.canNotify(ctx)
+        val canDraw = Settings.canDrawOverlays(ctx)
+        val diag = Prefs.getDiag(ctx)
         val col = column()
 
         col.card(0) {
@@ -324,6 +328,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         col.card(16) {
+            label("Counting mode", 18f, bold = true, topDp = 0)
+            val smartSwitch = SwitchMaterial(ctx).apply {
+                text = "Smart mode: count only reels and shorts"
+                isChecked = Prefs.getSmart(ctx)
+                setOnCheckedChangeListener { _, checked -> Prefs.setSmart(ctx, checked) }
+            }
+            addView(smartSwitch, lp(8))
+            label(
+                "Turn this off if the count stays at 0 while you swipe. Then every swipe in these apps counts, including the home feed.",
+                13f
+            )
+        }
+
+        col.card(16) {
             label("Alerts", 18f, bold = true, topDp = 0)
             val overlaySwitch = SwitchMaterial(ctx).apply {
                 text = "Floating counter over Instagram, YouTube..."
@@ -337,6 +355,46 @@ class MainActivity : AppCompatActivity() {
                 setOnCheckedChangeListener { _, checked -> Prefs.setNotify(ctx, checked) }
             }
             addView(notifySwitch, lp(8))
+        }
+
+        col.card(16) {
+            label("Notifications", 18f, bold = true, topDp = 0)
+            label(
+                if (canNotify) "✅ Notifications are allowed"
+                else "⚠️ Notifications are blocked for WhyScroll",
+                14f
+            )
+            button("Send a test notification") {
+                if (Alerts.sendTest(ctx)) {
+                    Toast.makeText(ctx, "Sent! Pull down your notification bar.", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(
+                        ctx, "Blocked. Use 'Open notification settings' below and turn them on.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            button("Open notification settings", 8) {
+                val i = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                i.putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                startActivity(i)
+            }
+        }
+
+        col.card(16) {
+            label("Display over other apps", 18f, bold = true, topDp = 0)
+            label(
+                if (canDraw) "✅ Allowed. The floating counter will use this."
+                else "Recommended. Without it the counter only uses the Accessibility permission, which some phones block.",
+                14f
+            )
+            if (!canDraw) {
+                button("Allow display over other apps") {
+                    startActivity(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                    )
+                }
+            }
         }
 
         col.card(16) {
@@ -383,7 +441,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        col.label("WhyScroll 1.1. All your data stays on this phone.", 13f, topDp = 20)
+        col.card(16) {
+            label("Diagnostics", 18f, bold = true, topDp = 0)
+            label("The last scroll WhyScroll saw (send this to your developer if counting looks wrong):", 13f)
+            label(diag, 13f)
+        }
+
+        col.label("WhyScroll 1.3. All your data stays on this phone.", 13f, topDp = 20)
         return col
     }
 
