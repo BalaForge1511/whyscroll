@@ -8,7 +8,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -42,40 +41,45 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Prefs.ensureStartDay(this)
         scheme = Schemes.current(this)
-        selectedTab = savedInstanceState?.getInt(KEY_TAB) ?: 0
-        askNotificationPermission()
+        selectedTab = savedInstanceState?.getInt("tab") ?: 0
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
 
         val header = TextView(this).apply {
             text = "WhyScroll"
             textSize = 26f
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(20), dp(16), dp(20), dp(4))
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_logo, 0, 0, 0)
+            compoundDrawablePadding = dp(10)
+            gravity = Gravity.CENTER_VERTICAL
         }
 
-        val tabLayout = TabLayout(this).apply {
-            tabMode = TabLayout.MODE_FIXED
+        val tabs = TabLayout(this).apply {
             setSelectedTabIndicatorColor(scheme.accent)
             setTabTextColors(0xFF888888.toInt(), scheme.accent)
         }
-        for (name in TAB_NAMES) {
-            tabLayout.addTab(tabLayout.newTab().setText(name))
+        for (name in listOf("Today", "Week", "Puzzle", "Settings")) {
+            tabs.addTab(tabs.newTab().setText(name))
         }
-        tabLayout.getTabAt(selectedTab)?.select()
-        tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+        tabs.getTabAt(selectedTab)?.select()
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) {
                 selectedTab = tab.position
                 showPage()
             }
-
             override fun onTabUnselected(tab: TabLayout.Tab) {}
             override fun onTabReselected(tab: TabLayout.Tab) {}
         })
 
         container = FrameLayout(this)
-
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(header, LinearLayout.LayoutParams(MATCH, WRAP))
-        root.addView(tabLayout, LinearLayout.LayoutParams(MATCH, WRAP))
+        root.addView(tabs, LinearLayout.LayoutParams(MATCH, WRAP))
         root.addView(container, LinearLayout.LayoutParams(MATCH, 0, 1f))
         setContentView(root)
     }
@@ -87,15 +91,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt(KEY_TAB, selectedTab)
-    }
-
-    private fun askNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        outState.putInt("tab", selectedTab)
     }
 
     private fun showPage() {
@@ -103,46 +99,26 @@ class MainActivity : AppCompatActivity() {
         val content = when (selectedTab) {
             0 -> todayPage()
             1 -> weekPage()
-            2 -> tipsPage()
+            2 -> Puzzle.page(this)
             else -> settingsPage()
         }
         val scroll = ScrollView(this)
         scroll.addView(content)
         container.addView(scroll)
+        Style.apply(content)
     }
 
-    // =====================================================================
-    // TAB 1: TODAY
-    // =====================================================================
-
     private fun todayPage(): View {
-        val ctx: Context = this
-        val limit = Prefs.getLimit(ctx)
-        val today = Prefs.count(ctx)
-        val over = today >= limit
-        val enabled = isServiceEnabled()
-        val streak = Prefs.streak(ctx)
-        val week = Prefs.weekTotal(ctx)
-        val tone = if (over) scheme.alert else scheme.accent
+        val limit = Prefs.getLimit(this)
+        val today = Prefs.count(this)
+        val tone = if (today >= limit) scheme.alert else scheme.accent
         val col = column()
 
-        col.card(0) {
-            label(
-                if (enabled) "✅ Counting is ON" else "⚠️ Counting is OFF",
-                16f, bold = true, topDp = 0
-            )
-            if (!enabled) {
-                label("Turn on WhyScroll in Accessibility so it can count your swipes.", 14f)
-                button("Turn on counting") {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }
-            }
-        }
-
+        col.addView(HomeCard.build(this) { showPage() })
         col.label(today.toString(), 72f, bold = true, topDp = 24, color = tone, center = true)
         col.label("swipes today (limit $limit)", 16f, topDp = 0, center = true)
 
-        val bar = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = minOf(100, today * 100 / limit)
             progressTintList = ColorStateList.valueOf(tone)
@@ -150,166 +126,68 @@ class MainActivity : AppCompatActivity() {
         col.addView(bar, lp(16))
 
         col.card(24) {
-            label("Streak under limit: $streak days 🔥", 18f, topDp = 0)
-            label("Last 7 days: $week swipes", 16f)
+            label("Streak under limit: ${Prefs.streak(this@MainActivity)} days 🔥", 18f, topDp = 0)
+            label("Last 7 days: ${Prefs.weekTotal(this@MainActivity)} swipes", 16f)
         }
 
-        col.label(todayMessage(today, limit), 15f, topDp = 16)
+        val message = when {
+            today >= limit -> "Limit reached. Solve a puzzle before you scroll again."
+            today >= limit / 2 -> "${limit - today} swipes left. Choose your stopping point."
+            else -> "You're doing well today."
+        }
+        col.label(message, 15f, topDp = 16)
         return col
     }
 
-    private fun todayMessage(today: Int, limit: Int): String = when {
-        today == 0 -> "Fresh start. Every swipe you skip is time for something else."
-        today < limit / 2 -> "Great pace. You're under half of your limit."
-        today < limit -> "${limit - today} swipes left before your limit. Pick a stopping point now."
-        else -> "You're over your limit. Put the phone down for 10 minutes, then check the Tips tab."
-    }
-
-    // =====================================================================
-    // TAB 2: WEEKLY SUMMARY
-    // =====================================================================
-
     private fun weekPage(): View {
-        val ctx: Context = this
-        val limit = Prefs.getLimit(ctx)
-        val days = Prefs.daysTracked(ctx)
-        val counts = (0..6).map { Prefs.count(ctx, it) } // index 0 = today
+        val limit = Prefs.getLimit(this)
+        val days = Prefs.daysTracked(this)
+        val counts = (0..6).map { Prefs.count(this, it) }
         val total = counts.sum()
-        val avg = total / days
-        val tracked = counts.take(days)
-        val under = tracked.count { it <= limit }
-        val best = tracked.withIndex().minByOrNull { it.value }!!
-        val worst = tracked.withIndex().maxByOrNull { it.value }!!
-        val scale = maxOf(counts.max(), 1)
-        val history = Prefs.daysSinceStart(ctx)
+        val under = counts.take(days).count { it <= limit }
+        val scale = maxOf(counts.maxOrNull() ?: 0, 1)
         val col = column()
 
         col.label("Your last 7 days", 20f, bold = true, topDp = 0)
-
         col.card(12) {
             for (offset in 6 downTo 0) {
-                val v = counts[offset]
-                barRow(Prefs.dayLabel(offset), v, scale, if (v > limit) scheme.alert else scheme.accent)
+                val value = counts[offset]
+                label("${Prefs.dayLabel(offset)}   $value", 14f, topDp = 8)
+                val bar = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal)
+                bar.max = scale
+                bar.progress = value
+                bar.progressTintList = ColorStateList.valueOf(
+                    if (value > limit) scheme.alert else scheme.accent
+                )
+                addView(bar, lp(2))
             }
         }
-
         col.card(16) {
             label("Total: $total swipes", 18f, bold = true, topDp = 0)
-            label("Daily average: $avg", 16f)
+            label("Daily average: ${total / days}", 16f)
             label("Days under your limit: $under of $days", 16f)
-            label("Lightest day: ${Prefs.dayLabel(best.index)} (${best.value})", 16f)
-            label("Heaviest day: ${Prefs.dayLabel(worst.index)} (${worst.value})", 16f)
         }
-
-        val comparison = if (history >= 13) {
-            val prev = (7..13).sumOf { Prefs.count(ctx, it) }
-            when {
-                prev == 0 -> "No swipes were counted the week before."
-                total < prev -> "⬇️ ${(prev - total) * 100 / prev}% fewer swipes than last week. Nice work!"
-                total > prev -> "⬆️ ${(total - prev) * 100 / prev}% more swipes than last week. Check the Tips tab."
-                else -> "Same as last week."
-            }
-        } else {
-            "Comparison with last week unlocks after 14 days of use."
-        }
-        col.label(comparison, 15f, topDp = 16)
-
         col.button("Share my week", 16) {
-            val msg = "My WhyScroll week: $total swipes, about $avg a day, " +
-                "under my limit on $under of $days days."
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, msg)
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "My WhyScroll week: $total swipes, under my limit on $under of $days days."
+                )
             }
             startActivity(Intent.createChooser(send, "Share"))
         }
         return col
     }
 
-    private fun LinearLayout.barRow(label: String, value: Int, maxValue: Int, color: Int) {
-        val row = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        row.addView(
-            TextView(this@MainActivity).apply { text = label; textSize = 14f },
-            LinearLayout.LayoutParams(dp(44), WRAP)
-        )
-        val track = LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            weightSum = maxValue.toFloat()
-        }
-        val filled = View(this@MainActivity).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(4).toFloat()
-                setColor(color)
-            }
-        }
-        track.addView(filled, LinearLayout.LayoutParams(0, dp(16), value.toFloat()))
-        track.addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(16), (maxValue - value).toFloat()))
-        row.addView(track, LinearLayout.LayoutParams(0, WRAP, 1f))
-        row.addView(
-            TextView(this@MainActivity).apply {
-                text = value.toString()
-                textSize = 14f
-                gravity = Gravity.END
-            },
-            LinearLayout.LayoutParams(dp(44), WRAP)
-        )
-        addView(row, lp(6))
-    }
-
-    // =====================================================================
-    // TAB 3: TIPS
-    // =====================================================================
-
-    private fun tipsPage(): View {
-        val ctx: Context = this
-        val limit = Prefs.getLimit(ctx)
-        val today = Prefs.count(ctx)
-        val col = column()
-
-        col.label("Tips to scroll less", 20f, bold = true, topDp = 0)
-
-        val personal = when {
-            today >= limit ->
-                "You're past your limit today. Try the 5-minute pause: put the phone face down and do one small task first."
-            today >= limit / 2 ->
-                "You're over half of your limit. Decide now what you'll do when you stop, so stopping feels easy."
-            else ->
-                "You're doing well today. Protect it: mute app notifications so nothing pulls you back in."
-        }
-        col.card(12) {
-            label("For you right now", 16f, bold = true, topDp = 0, color = scheme.accent)
-            label(personal, 15f)
-        }
-
-        for ((title, body) in TIPS) {
-            col.card(12) {
-                label(title, 16f, bold = true, topDp = 0)
-                label(body, 15f)
-            }
-        }
-        return col
-    }
-
-    // =====================================================================
-    // TAB 4: SETTINGS
-    // =====================================================================
-
     private fun settingsPage(): View {
         val ctx: Context = this
         val limit = Prefs.getLimit(ctx)
-        val selectedScheme = Prefs.getScheme(ctx).coerceIn(0, Schemes.all.size - 1)
-        val enabled = isServiceEnabled()
-        val canNotify = Alerts.canNotify(ctx)
-        val canDraw = Settings.canDrawOverlays(ctx)
-        val diag = Prefs.getDiag(ctx)
+        val selected = Prefs.getScheme(ctx)
         val col = column()
 
         col.card(0) {
             label("Daily limit", 18f, bold = true, topDp = 0)
-            label("How many swipes feel okay for one day?", 14f)
             val input = EditText(ctx).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER
                 filters = arrayOf(InputFilter.LengthFilter(4))
@@ -317,92 +195,37 @@ class MainActivity : AppCompatActivity() {
             }
             addView(input, lp(8))
             button("Save limit") {
-                val v = input.text.toString().toIntOrNull()
-                if (v == null || v < 1) {
+                val value = input.text.toString().toIntOrNull()
+                if (value == null || value < 1) {
                     Toast.makeText(ctx, "Enter a number above 0", Toast.LENGTH_SHORT).show()
                 } else {
-                    Prefs.setLimit(ctx, v)
-                    Toast.makeText(ctx, "Limit saved: $v", Toast.LENGTH_SHORT).show()
+                    Prefs.setLimit(ctx, value)
+                    Toast.makeText(ctx, "Limit saved: $value", Toast.LENGTH_SHORT).show()
                 }
             }
         }
 
         col.card(16) {
-            label("Counting mode", 18f, bold = true, topDp = 0)
-            val smartSwitch = SwitchMaterial(ctx).apply {
-                text = "Smart mode: count only reels and shorts"
-                isChecked = Prefs.getSmart(ctx)
-                setOnCheckedChangeListener { _, checked -> Prefs.setSmart(ctx, checked) }
-            }
-            addView(smartSwitch, lp(8))
-            label(
-                "Turn this off if the count stays at 0 while you swipe. Then every swipe in these apps counts, including the home feed.",
-                13f
-            )
-        }
-
-        col.card(16) {
-            label("Alerts", 18f, bold = true, topDp = 0)
-            val overlaySwitch = SwitchMaterial(ctx).apply {
-                text = "Floating counter over Instagram, YouTube..."
-                isChecked = Prefs.getOverlay(ctx)
-                setOnCheckedChangeListener { _, checked -> Prefs.setOverlay(ctx, checked) }
-            }
-            addView(overlaySwitch, lp(8))
-            val notifySwitch = SwitchMaterial(ctx).apply {
-                text = "Notification when I reach my limit"
-                isChecked = Prefs.getNotify(ctx)
-                setOnCheckedChangeListener { _, checked -> Prefs.setNotify(ctx, checked) }
-            }
-            addView(notifySwitch, lp(8))
-        }
-
-        col.card(16) {
-            label("Notifications", 18f, bold = true, topDp = 0)
-            label(
-                if (canNotify) "✅ Notifications are allowed"
-                else "⚠️ Notifications are blocked for WhyScroll",
-                14f
-            )
+            label("Counting and alerts", 18f, bold = true, topDp = 0)
+            toggle("Smart mode (count full-screen reels)", Prefs.getSmart(ctx)) { Prefs.setSmart(ctx, it) }
+            toggle("Floating counter", Prefs.getOverlay(ctx)) { Prefs.setOverlay(ctx, it) }
+            toggle("Limit notifications", Prefs.getNotify(ctx)) { Prefs.setNotify(ctx, it) }
             button("Send a test notification") {
-                if (Alerts.sendTest(ctx)) {
-                    Toast.makeText(ctx, "Sent! Pull down your notification bar.", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(
-                        ctx, "Blocked. Use 'Open notification settings' below and turn them on.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                if (!Alerts.sendTest(ctx)) {
+                    Toast.makeText(ctx, "Notifications are blocked", Toast.LENGTH_LONG).show()
                 }
             }
             button("Open notification settings", 8) {
-                val i = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                i.putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                startActivity(i)
-            }
-        }
-
-        col.card(16) {
-            label("Display over other apps", 18f, bold = true, topDp = 0)
-            label(
-                if (canDraw) "✅ Allowed. The floating counter will use this."
-                else "Recommended. Without it the counter only uses the Accessibility permission, which some phones block.",
-                14f
-            )
-            if (!canDraw) {
-                button("Allow display over other apps") {
-                    startActivity(
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                    )
-                }
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                startActivity(intent)
             }
         }
 
         col.card(16) {
             label("Color scheme", 18f, bold = true, topDp = 0)
-            addView(pill("📱 42 / $limit", scheme.pill), lpWrap(8))
-            addView(pill("📱 $limit / $limit", scheme.alert), lpWrap(8))
             Schemes.all.forEachIndexed { index, s ->
-                val name = (if (index == selectedScheme) "✓  " else "") + s.name
+                val name = (if (index == selected) "✓  " else "") + s.name
                 button(name, 8, s.accent) {
                     Prefs.setScheme(ctx, index)
                     recreate()
@@ -412,15 +235,13 @@ class MainActivity : AppCompatActivity() {
 
         col.card(16) {
             label("Appearance", 18f, bold = true, topDp = 0)
-            val group = RadioGroup(ctx).apply { orientation = RadioGroup.VERTICAL }
-            val names = listOf("Follow phone setting", "Light", "Dark")
-            val ids = names.map { View.generateViewId() }
-            names.forEachIndexed { i, name ->
+            val group = RadioGroup(ctx)
+            val ids = List(3) { View.generateViewId() }
+            listOf("Follow phone setting", "Light", "Dark").forEachIndexed { i, name ->
                 group.addView(RadioButton(ctx).apply {
                     id = ids[i]
                     text = name
                     isChecked = Prefs.getDarkMode(ctx) == i
-                    buttonTintList = ColorStateList.valueOf(scheme.accent)
                 })
             }
             group.setOnCheckedChangeListener { _, checkedId ->
@@ -434,57 +255,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         col.card(16) {
-            label("Accessibility", 18f, bold = true, topDp = 0)
-            label(if (enabled) "✅ Counting is ON" else "⚠️ Counting is OFF", 15f)
-            button("Open accessibility settings") {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-        }
-
-        col.card(16) {
             label("Diagnostics", 18f, bold = true, topDp = 0)
-            label("The last scroll WhyScroll saw (send this to your developer if counting looks wrong):", 13f)
-            label(diag, 13f)
+            label(Prefs.getDiag(ctx), 13f)
         }
-
-        col.label("WhyScroll 1.3. All your data stays on this phone.", 13f, topDp = 20)
         return col
     }
 
-    // =====================================================================
-    // Small UI helpers
-    // =====================================================================
-
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun lp(topDp: Int): LinearLayout.LayoutParams =
+    private fun lp(topDp: Int) =
         LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(topDp) }
 
-    private fun lpWrap(topDp: Int): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(topDp) }
-
-    private fun column(): LinearLayout = LinearLayout(this).apply {
+    private fun column() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(16), dp(20), dp(28))
     }
 
     private fun LinearLayout.label(
         t: String,
-        size: Float = 16f,
+        size: Float,
         bold: Boolean = false,
         topDp: Int = 8,
         color: Int? = null,
         center: Boolean = false
-    ): TextView {
-        val tv = TextView(this@MainActivity).apply {
-            text = t
-            textSize = size
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-            if (color != null) setTextColor(color)
-            if (center) gravity = Gravity.CENTER
-        }
+    ) {
+        val tv = TextView(this@MainActivity)
+        tv.text = t
+        tv.textSize = size
+        if (bold) tv.setTypeface(tv.typeface, Typeface.BOLD)
+        if (color != null) tv.setTextColor(color)
+        if (center) tv.gravity = Gravity.CENTER
         addView(tv, lp(topDp))
-        return tv
     }
 
     private fun LinearLayout.button(
@@ -492,73 +293,39 @@ class MainActivity : AppCompatActivity() {
         topDp: Int = 12,
         tint: Int = scheme.accent,
         onClick: () -> Unit
-    ): MaterialButton {
-        val b = MaterialButton(this@MainActivity).apply {
-            text = t
-            backgroundTintList = ColorStateList.valueOf(tint)
-            setTextColor(Color.WHITE)
-            setOnClickListener { onClick() }
-        }
+    ) {
+        val b = MaterialButton(this@MainActivity)
+        b.text = t
+        b.cornerRadius = dp(14)
+        b.backgroundTintList = ColorStateList.valueOf(tint)
+        b.setTextColor(Color.WHITE)
+        b.setOnClickListener { onClick() }
         addView(b, lp(topDp))
-        return b
+    }
+
+    private fun LinearLayout.toggle(t: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+        val s = SwitchMaterial(this@MainActivity)
+        s.text = t
+        s.isChecked = checked
+        s.setOnCheckedChangeListener { _, value -> onChange(value) }
+        addView(s, lp(8))
     }
 
     private fun LinearLayout.card(topDp: Int = 12, build: LinearLayout.() -> Unit) {
         val c = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(0x22808080)
+                cornerRadius = dp(18).toFloat()
+                setColor(0x18808080)
             }
         }
         c.build()
         addView(c, lp(topDp))
     }
 
-    private fun pill(text: String, color: Int): TextView = TextView(this).apply {
-        this.text = text
-        textSize = 16f
-        setTextColor(Color.WHITE)
-        setPadding(dp(14), dp(8), dp(14), dp(8))
-        background = GradientDrawable().apply {
-            cornerRadius = 100f
-            setColor(color)
-        }
-    }
-
-    private fun isServiceEnabled(): Boolean {
-        val enabled = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabled.contains("$packageName/${ScrollAccessibilityService::class.java.name}")
-    }
-
     companion object {
-        private const val KEY_TAB = "tab"
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-        private val TAB_NAMES = listOf("Today", "Week", "Tips", "Settings")
-
-        private val TIPS = listOf(
-            "🔕 Mute the triggers" to
-                "Turn off notifications from Instagram, YouTube and Snapchat. You open the app because it pinged you, not because you decided to.",
-            "⚫ Try a black-and-white screen" to
-                "Bright colours make feeds more tempting. Many phones have a grayscale option in the accessibility or screen settings.",
-            "📍 Make the apps harder to reach" to
-                "Move them off your home screen, put them in a folder on the last page, or log out after each session.",
-            "⏱️ Use the 5-minute pause" to
-                "When you want to open reels, wait 5 minutes first. Often the urge passes on its own.",
-            "📚 Swap, don't just stop" to
-                "Decide what you'll do instead: 10 flashcards, a short walk, or one page of your notes.",
-            "🎯 Study in short blocks" to
-                "Study for 25 minutes with the phone in another room, then take a 5 minute break. Scroll only during the break, with a timer.",
-            "🌙 Charge your phone away from your bed" to
-                "No scrolling in bed. It protects your sleep and your morning.",
-            "⏹️ Turn off autoplay" to
-                "Where the app offers it, stop the next video from starting by itself, so you have to choose to continue.",
-            "🤝 Tell a friend" to
-                "Share your daily limit with a classmate. It's easier to keep a promise when someone knows about it."
-        )
     }
 }
