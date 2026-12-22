@@ -39,9 +39,15 @@ class ScrollAccessibilityService : AccessibilityService() {
         if (event == null || !Prefs.getMaster(this)) return
         val pkg = event.packageName?.toString() ?: return
         val supported = pkg in APPS
+
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (supported) { app = pkg; showPill() }
-            else if (pkg != packageName && pkg != "com.android.systemui") { hidePill(); lastPage.clear() }
+            if (supported) {
+                app = pkg
+                showPill()
+            } else if (pkg != packageName && pkg != "com.android.systemui") {
+                hidePill()
+                lastPage.clear()
+            }
         } else if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && supported) {
             app = pkg
             showPill()
@@ -50,12 +56,17 @@ class ScrollAccessibilityService : AccessibilityService() {
             lastEvent = now
             val from = event.fromIndex
             val to = event.toIndex
-            val counted = if (Prefs.getSmart(this) && from >= 0 && to >= 0) {
+
+            // YouTube Shorts counts every separate swipe instead of page numbers
+            val counted = if (Prefs.getSmart(this) && pkg != "com.google.android.youtube" && from >= 0 && to >= 0) {
                 val newPage = from == to && lastPage[pkg] != from
                 if (newPage) lastPage[pkg] = from
                 newPage
-            } else gap > 700
-            Prefs.setDiag(this, "$pkg items $from to $to, counted: $counted")
+            } else {
+                gap > 700
+            }
+
+            Prefs.setDiag(this, "$pkg items $from to $to, gap $gap ms, counted: $counted")
             if (counted) register(pkg)
         }
     }
@@ -70,7 +81,10 @@ class ScrollAccessibilityService : AccessibilityService() {
     }
 
     private fun showPill() {
-        if (!Prefs.getOverlay(this)) { hidePill(); return }
+        if (!Prefs.getOverlay(this)) {
+            hidePill()
+            return
+        }
         val view = pill ?: TextView(this).apply {
             textSize = 16f
             setTextColor(Color.WHITE)
@@ -78,8 +92,11 @@ class ScrollAccessibilityService : AccessibilityService() {
         }
         if (pill == null) {
             val params = WindowManager.LayoutParams(
-                -2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                 PixelFormat.TRANSLUCENT
             )
             params.gravity = Gravity.TOP or Gravity.END
