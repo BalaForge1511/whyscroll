@@ -304,6 +304,7 @@ class MainActivity : AppCompatActivity() {
         val enabled = isServiceEnabled()
         val canNotify = Alerts.canNotify(ctx)
         val canDraw = Settings.canDrawOverlays(ctx)
+        val diag = Prefs.getDiag(ctx)
         val col = column()
 
         col.card(0) {
@@ -324,6 +325,20 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(ctx, "Limit saved: $v", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+
+        col.card(16) {
+            label("Counting mode", 18f, bold = true, topDp = 0)
+            val smartSwitch = SwitchMaterial(ctx).apply {
+                text = "Smart mode: count only reels and shorts"
+                isChecked = Prefs.getSmart(ctx)
+                setOnCheckedChangeListener { _, checked -> Prefs.setSmart(ctx, checked) }
+            }
+            addView(smartSwitch, lp(8))
+            label(
+                "Turn this off if the count stays at 0 while you swipe. Then every swipe in these apps counts, including the home feed.",
+                13f
+            )
         }
 
         col.card(16) {
@@ -426,7 +441,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        col.label("WhyScroll 1.2. All your data stays on this phone.", 13f, topDp = 20)
+        col.card(16) {
+            label("Diagnostics", 18f, bold = true, topDp = 0)
+            label("The last scroll WhyScroll saw (send this to your developer if counting looks wrong):", 13f)
+            label(diag, 13f)
+        }
+
+        col.label("WhyScroll 1.3. All your data stays on this phone.", 13f, topDp = 20)
         return col
     }
 
