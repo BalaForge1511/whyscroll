@@ -7,17 +7,29 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 
 object Alerts {
-    private const val CHANNEL_ID = "limit_alerts"
+    // A new channel ID, so the phone applies the sound settings fresh
+    private const val CHANNEL_ID = "limit_alerts_sound"
     private const val NOTIFICATION_ID = 1
 
     fun ensureChannel(c: Context) {
         val channel = NotificationChannel(
             CHANNEL_ID, "Scroll limit alerts", NotificationManager.IMPORTANCE_HIGH
         )
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        channel.setSound(
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+            attributes
+        )
+        channel.enableVibration(true)
         c.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -30,9 +42,9 @@ object Alerts {
 
     fun sendLimit(c: Context, total: Int, limit: Int) {
         val text = if (total == limit) {
-            "You've hit your limit of $limit swipes. Why not study now? 📚"
+            "You've hit your limit of $limit swipes. Time to stop."
         } else {
-            "$total swipes today (limit $limit). Time to put the phone down?"
+            "$total swipes today (limit $limit). Put the phone down."
         }
         show(c, text)
     }
@@ -40,7 +52,7 @@ object Alerts {
     /** Returns false if notifications are blocked. */
     fun sendTest(c: Context): Boolean {
         if (!canNotify(c)) return false
-        show(c, "This is a test. Your limit alerts are working ✅")
+        show(c, "Test alert. You should hear a sound.")
         return true
     }
 
